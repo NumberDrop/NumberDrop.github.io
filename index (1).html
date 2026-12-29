@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Drop 1024">
+<meta name="theme-color" content="#1d2b53">
+<link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="manifest.json">
+<title>Drop 1024</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2b53;color:#fff;font:600 17px ui-rounded,system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+body{display:flex;flex-direction:column;box-sizing:border-box;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0}
+button{font:inherit;border:0;border-radius:12px;padding:10px 16px;background:#ffd166;color:#1d2b53}
+#wrap{flex:1;min-height:0;display:flex;justify-content:center;align-items:center}
+#over{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;justify-content:center;align-items:center;background:#1d2b53e6;text-align:center;padding:20px}
+#over[hidden]{display:none}
+</style></head><body>
+<header><div>Score <span id="score">0</span><br><small>Best <span id="best">0</span></small></div>
+<div>Next <canvas id="next" width="88" height="88" style="width:44px;height:44px;vertical-align:middle"></canvas></div>
+<button id="pause">Pause</button></header>
+<div id="wrap"><canvas id="c"></canvas></div>
+<div id="over"><h1 id="title">Drop 1024</h1><div id="msg">Drag or tap to steer. Swipe down to drop.</div><button id="play">Play</button><button id="new">New game</button></div>
+<script>
+const W=6,H=9,KEY='drop1024';
+const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
+const COL=['#ef476f','#f78c4b','#ffd166','#06d6a0','#3ec1d3','#4d8ef7','#8b6cf0','#d65db1','#ff9671','#b5e655'];
+let s,piece,busy=false,paused=true,dead=false,cell=40,last=0,best=0,run=0;
+try{best=+localStorage.getItem(KEY+'best')||0}catch(e){}
+
+// New numbers only come from values already made on the board; small ones are likelier
+function pick(){let t=0,w=[];for(let v=2,p=1;v<=s.max;v*=2,p*=.6){w.push([v,p]);t+=p}let r=Math.random()*t;for(const[v,p]of w)if((r-=p)<=0)return v;return 2}
+function fresh(){run++;busy=false;s={g:Array.from({length:H},()=>Array(W).fill(null)),score:0,max:2,next:2,cur:2,col:2,drops:0};dead=false;spawn(true)}
+function save(){try{if(dead)localStorage.removeItem(KEY);else if(!busy)localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'best',best)}catch(e){}}
+function spawn(first){if(!first){s.cur=s.next;s.next=pick()}piece={v:s.cur,c:s.col,y:-1,fast:false};hud();save()}
+function hud(){$('score').textContent=s.score;$('best').textContent=best=Math.max(best,s.score);const n=$('next').getContext('2d');n.clearRect(0,0,88,88);tile(n,s.next,0,0,88)}
+function tile(k,v,px,py,z){k.fillStyle=COL[(Math.log2(v)-1)%COL.length];k.beginPath();k.roundRect?k.roundRect(px+2,py+2,z-4,z-4,z*.18):k.rect(px+2,py+2,z-4,z-4);k.fill();
+ const t=v<10000?''+v:v<1e6?Math.floor(v/1024)+'K':Math.floor(v/1048576)+'M';k.fillStyle='#14203f';k.font=`800 ${z*(t.length<3?.46:t.length<4?.36:.3)}px ui-rounded,system-ui`;k.textAlign='center';k.textBaseline='middle';k.fillText(t,px+z/2,py+z/2+1)}
+
+function landing(col){let r=H-1;while(r>=0&&s.g[r][col])r--;return r}
+function steer(to){if(!piece||paused||busy)return;to=Math.max(0,Math.min(W-1,to));const r=Math.ceil(piece.y);
+ while(piece.c!==to){const n=piece.c+Math.sign(to-piece.c);if(r>=0&&s.g[r][n])break;piece.c=s.col=n}}
+
+const wait=()=>new Promise(r=>setTimeout(r,170));
+function gravity(){for(let col=0;col<W;col++){let w=H-1;for(let r=H-1;r>=0;r--){const t=s.g[r][col];if(t){if(w!==r){s.g[w][col]=t;s.g[r][col]=null;t.off-=w-r}w--}}}}
+function matches(r,col){const v=s.g[r][col].v;return[[r,col-1],[r,col+1],[r+1,col]].filter(([a,b])=>s.g[a]?.[b]?.v===v)}
+// The dropped box merges first, then bottom to top, left to right
+function find(first){const all=[];for(let r=H-1;r>=0;r--)for(let col=0;col<W;col++)if(s.g[r][col])all.push([r,col]);
+ all.sort((a,b)=>(s.g[b[0]][b[1]]===first)-(s.g[a[0]][a[1]]===first));
+ for(const[r,col]of all){const m=matches(r,col);if(m.length)return{r,col,m}}}
+function merge(t,m){t.v*=2**m.length;for(const[a,b]of m)s.g[a][b]=null;s.score+=t.v;s.max=Math.max(s.max,t.v)}
+
+async function land(){const id=run,p=piece;piece=null;busy=true;let r=landing(p.c),t;
+ if(r<0){t=s.g[0][p.c];if(t.v!==p.v)return end();merge(t,[]);t.v*=2;s.score+=t.v;s.max=Math.max(s.max,t.v)}
+ else t=s.g[r][p.c]={v:p.v,off:0};
+ let f;while((f=find(t))){await wait();if(id!==run)return;merge(s.g[f.r][f.col],f.m);gravity();hud()}
+ await wait();if(id!==run)return;s.drops++;busy=false;spawn()}
+function end(){dead=true;busy=false;hud();save();show('Game over',`You scored ${s.score}.`)}
+
+function show(title,msg){paused=true;$('title').textContent=title;$('msg').textContent=msg;$('play').hidden=dead;$('play').textContent='Resume';$('over').hidden=false}
+$('play').onclick=()=>{paused=false;$('over').hidden=true};
+let sure=false;
+$('new').onclick=()=>{if(!dead&&s.drops&&!sure){sure=true;$('new').textContent='Tap again to erase this game';return}sure=false;$('new').textContent='New game';fresh();$('play').onclick()};
+$('pause').onclick=()=>{if(!dead)show('Paused','Your game is saved.')};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)show('Paused','Your game is saved.')});
+
+let start=null;const colAt=e=>Math.floor((e.clientX-c.getBoundingClientRect().left)/cell);
+c.onpointerdown=e=>{start={x:e.clientX,y:e.clientY,p:piece};c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(start&&start.p===piece&&Math.abs(e.clientX-start.x)>Math.max(10,Math.abs(e.clientY-start.y)))steer(colAt(e))};
+c.onpointerup=e=>{if(!start||start.p!==piece){start=null;return}const dx=e.clientX-start.x,dy=e.clientY-start.y;
+ if(dy>40&&dy>Math.abs(dx)){if(piece)piece.fast=true}else steer(colAt(e));start=null};
+onkeydown=e=>{if(!piece)return;if(e.key==='ArrowLeft')steer(piece.c-1);if(e.key==='ArrowRight')steer(piece.c+1);if(e.key==='ArrowDown'&&!paused)piece.fast=true};
+
+function size(){const b=$('wrap').getBoundingClientRect(),d=devicePixelRatio||1;cell=Math.floor(Math.min(b.width/W,b.height/(H+1)));
+ c.style.width=cell*W+'px';c.style.height=cell*(H+1)+'px';c.width=cell*W*d;c.height=cell*(H+1)*d;x.setTransform(d,0,0,d,0,0)}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(piece&&!paused&&!busy){const speed=piece.fast?25:Math.min(5,.9+s.drops*.025),stop=Math.max(-1,landing(piece.c));piece.y=Math.min(stop,piece.y+speed*dt);if(piece.y>=stop)land()}
+ x.clearRect(0,0,c.width,c.height);
+ for(let col=0;col<W;col++){x.fillStyle=piece&&piece.c===col?'#3a4d85':col%2?'#27386a':'#2b3d72';x.fillRect(col*cell,cell,cell,cell*H)}
+ s.g.forEach((row,r)=>row.forEach((t,col)=>{if(t){t.off=Math.min(0,t.off+14*dt);tile(x,t.v,col*cell,(r+1+t.off)*cell,cell)}}));
+ if(piece)tile(x,piece.v,piece.c*cell,(piece.y+1)*cell,cell);
+ requestAnimationFrame(frame)}
+
+fresh();
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d){s=d;piece={v:s.cur,c:s.col,y:-1,fast:false};hud();$('play').textContent='Resume'}}catch(e){}
+onresize=size;size();requestAnimationFrame(frame);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
