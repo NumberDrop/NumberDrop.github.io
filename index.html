@@ -14,6 +14,7 @@ button{font:inherit;border:0;border-radius:12px;padding:10px 16px;background:#ff
 #over[hidden]{display:none}
 </style></head><body>
 <header><div>Score <span id="score">0</span><br><small>Best <span id="best">0</span></small></div>
+<button id="hold" style="padding:4px 8px;background:#3a4d85;color:#fff">Hold <canvas id="held" width="88" height="88" style="width:36px;height:36px;vertical-align:middle"></canvas></button>
 <div>Next <canvas id="next" width="88" height="88" style="width:44px;height:44px;vertical-align:middle"></canvas></div>
 <button id="pause">Pause</button></header>
 <div id="wrap"><canvas id="c"></canvas></div>
@@ -27,10 +28,10 @@ try{best=+localStorage.getItem(KEY+'best')||0}catch(e){}
 
 // New numbers only come from values already made on the board; small ones are likelier
 function pick(){let t=0,w=[];for(let v=2,p=1;v<=s.max;v*=2,p*=.6){w.push([v,p]);t+=p}let r=Math.random()*t;for(const[v,p]of w)if((r-=p)<=0)return v;return 2}
-function fresh(){run++;busy=false;s={g:Array.from({length:H},()=>Array(W).fill(null)),score:0,max:2,next:2,cur:2,col:MID,drops:0};dead=false;spawn(true)}
+function fresh(){run++;busy=false;ghosts=[];floats=[];s={g:Array.from({length:H},()=>Array(W).fill(null)),score:0,max:2,next:2,cur:2,col:MID,drops:0};dead=false;spawn(true)}
 function save(){try{if(dead)localStorage.removeItem(KEY);else if(!busy)localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'best',best)}catch(e){}}
-function spawn(first){if(!first){s.cur=s.next;s.next=pick()}piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();save()}
-function hud(){$('score').textContent=s.score;$('best').textContent=best=Math.max(best,s.score);const n=$('next').getContext('2d');n.clearRect(0,0,88,88);tile(n,s.next,0,0,88)}
+function spawn(first){if(!first){s.cur=s.next;s.next=pick();s.held=false}piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();save()}
+function hud(){$('score').textContent=s.score;$('best').textContent=best=Math.max(best,s.score);const n=$('next').getContext('2d');n.clearRect(0,0,88,88);tile(n,s.next,0,0,88);const k=$('held').getContext('2d');k.clearRect(0,0,88,88);if(s.hold)tile(k,s.hold,0,0,88);$('hold').style.opacity=s.held?.45:1}
 function tile(k,v,px,py,z){k.fillStyle=COL[(Math.log2(v)-1)%COL.length];k.beginPath();k.roundRect?k.roundRect(px+2,py+2,z-4,z-4,z*.18):k.rect(px+2,py+2,z-4,z-4);k.fill();
  const t=v<10000?''+v:v<1e6?Math.floor(v/1024)+'K':Math.floor(v/1048576)+'M';k.fillStyle='#14203f';k.font=`800 ${z*(t.length<3?.46:t.length<4?.36:.3)}px ui-rounded,system-ui`;k.textAlign='center';k.textBaseline='middle';k.fillText(t,px+z/2,py+z/2+1)}
 
@@ -40,6 +41,9 @@ function steer(to){if(!piece||paused||busy)return;to=Math.max(0,Math.min(W-1,to)
 // A tap moves the box and drops it. A full column only accepts a matching box.
 function drop(to){if(!piece||paused||busy||to<0||to>=W)return;steer(to);const full=landing(to)<0&&s.g[0][to].v!==piece.v;if(piece.c===to&&!full)piece.fast=true}
 
+function hold(){if(!piece||paused||busy||s.held||piece.fast)return;const v=s.cur;if(s.hold)s.cur=s.hold;else{s.cur=s.next;s.next=pick()}s.hold=v;s.held=true;piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();save()}
+$('hold').onclick=hold;
+let ghosts=[],floats=[];
 const wait=()=>new Promise(r=>setTimeout(r,170));
 function gravity(){for(let col=0;col<W;col++){let w=H-1;for(let r=H-1;r>=0;r--){const t=s.g[r][col];if(t){if(w!==r){s.g[w][col]=t;s.g[r][col]=null;t.off-=w-r}w--}}}}
 function matches(r,col){const v=s.g[r][col].v;return[[r,col-1],[r,col+1],[r+1,col]].filter(([a,b])=>s.g[a]?.[b]?.v===v)}
@@ -47,12 +51,13 @@ function matches(r,col){const v=s.g[r][col].v;return[[r,col-1],[r,col+1],[r+1,co
 function find(first){const all=[];for(let r=H-1;r>=0;r--)for(let col=0;col<W;col++)if(s.g[r][col])all.push([r,col]);
  all.sort((a,b)=>(s.g[b[0]][b[1]]===first)-(s.g[a[0]][a[1]]===first));
  for(const[r,col]of all){const m=matches(r,col);if(m.length)return{r,col,m}}}
-function merge(t,m){t.v*=2**m.length;for(const[a,b]of m)s.g[a][b]=null;s.score+=t.v;s.max=Math.max(s.max,t.v)}
+function merge(t,m,r,col){for(const[a,b]of m){ghosts.push({v:s.g[a][b].v,r:a,c:b,tr:r,tc:col,p:0});s.g[a][b]=null}
+ t.v*=2**m.length;t.pop=1;s.score+=t.v;s.max=Math.max(s.max,t.v);floats.push({text:'+'+t.v,r,c:col,p:0})}
 
 async function land(){const id=run,p=piece;piece=null;busy=true;let r=landing(p.c),t;
- if(r<0){t=s.g[0][p.c];if(t.v!==p.v)return end();merge(t,[]);t.v*=2;s.score+=t.v;s.max=Math.max(s.max,t.v)}
+ if(r<0){t=s.g[0][p.c];if(t.v!==p.v)return end();t.v*=2;merge(t,[],0,p.c)}
  else t=s.g[r][p.c]={v:p.v,off:0};
- let f;while((f=find(t))){await wait();if(id!==run)return;merge(s.g[f.r][f.col],f.m);gravity();hud()}
+ let f;while((f=find(t))){await wait();if(id!==run)return;merge(s.g[f.r][f.col],f.m,f.r,f.col);hud();await wait();if(id!==run)return;gravity()}
  await wait();if(id!==run)return;s.drops++;busy=false;spawn()}
 function end(){dead=true;busy=false;hud();save();show('Game over',`You scored ${s.score}.`)}
 
@@ -76,8 +81,11 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
  if(piece&&!paused&&!busy){const speed=piece.fast?25:Math.min(2,.8+s.drops*.006),stop=Math.max(-1,landing(piece.c));piece.y=Math.min(stop,piece.y+speed*dt);if(piece.y>=stop){piece.hover+=dt;if(stop>-1||piece.fast||piece.hover>1.5)land()}}
  x.clearRect(0,0,c.width,c.height);
  for(let col=0;col<W;col++){x.fillStyle=piece&&piece.c===col?'#3a4d85':col%2?'#27386a':'#2b3d72';x.fillRect(col*cell,cell,cell,cell*H)}
- s.g.forEach((row,r)=>row.forEach((t,col)=>{if(t){t.off=Math.min(0,t.off+14*dt);tile(x,t.v,col*cell,(r+1+t.off)*cell,cell)}}));
+ s.g.forEach((row,r)=>row.forEach((t,col)=>{if(t){t.off=Math.min(0,t.off+14*dt);const z=cell*(1+.25*Math.sin(Math.PI*(t.pop||0))),e=(z-cell)/2;t.pop=Math.max(0,(t.pop||0)-5*dt);tile(x,t.v,col*cell-e,(r+1+t.off)*cell-e,z)}}));
+ ghosts=ghosts.filter(g=>(g.p+=7*dt)<1);for(const g of ghosts)tile(x,g.v,(g.c+(g.tc-g.c)*g.p)*cell,(g.r+1+(g.tr-g.r)*g.p)*cell,cell);
+ if(piece){const r=landing(piece.c);if(r>=0){x.strokeStyle=COL[(Math.log2(piece.v)-1)%COL.length];x.lineWidth=3;x.setLineDash([6,4]);x.strokeRect(piece.c*cell+4,(r+1)*cell+4,cell-8,cell-8);x.setLineDash([])}}
  if(piece)tile(x,piece.v,piece.c*cell,(piece.y+1)*cell,cell);
+ floats=floats.filter(f=>(f.p+=1.5*dt)<1);for(const f of floats){x.globalAlpha=1-f.p;x.fillStyle='#fff';x.font=`800 ${cell*.32}px ui-rounded,system-ui`;x.textAlign='center';x.fillText(f.text,(f.c+.5)*cell,(f.r+1.2-f.p*.7)*cell)}x.globalAlpha=1;
  requestAnimationFrame(frame)}
 
 fresh();
