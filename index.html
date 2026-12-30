@@ -11,13 +11,14 @@ header{display:flex;justify-content:space-between;align-items:center;gap:10px;pa
 button{font:inherit;border:0;border-radius:12px;padding:10px 16px;background:#ffd166;color:#1d2b53}
 #wrap{flex:1;min-height:0;display:flex;justify-content:center;align-items:center}
 #over{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;justify-content:center;align-items:center;background:#1d2b53e6;text-align:center;padding:20px}
+header{white-space:nowrap;gap:6px!important;font-size:15px}header button{padding:8px 10px!important}#wrap{overflow:hidden}
 #over[hidden],#troph[hidden],#banner[hidden]{display:none}
 #over,#troph{overflow-y:auto;touch-action:pan-y;justify-content:safe center}
 #troph{position:fixed;inset:0;z-index:2;background:#1d2b53;padding:calc(env(safe-area-inset-top) + 14px) 20px calc(env(safe-area-inset-bottom) + 20px)}
 #troph li{margin:6px 0}
 #banner{position:fixed;z-index:3;top:calc(env(safe-area-inset-top) + 8px);left:20px;right:20px;background:#06d6a0;color:#14203f;border-radius:12px;padding:12px;text-align:center;pointer-events:none}
 </style></head><body>
-<header><div>Score <span id="score">0</span><br><small>Best <span id="best">0</span></small></div>
+<header><div style="line-height:1.15"><small>Score</small><br><span id="score">0</span><br><small>Best <span id="best">0</span></small></div>
 <button id="hold" style="padding:4px 8px;background:#3a4d85;color:#fff">Hold <canvas id="held" width="88" height="88" style="width:36px;height:36px;vertical-align:middle"></canvas></button>
 <div>Next <canvas id="next" width="88" height="88" style="width:44px;height:44px;vertical-align:middle"></canvas></div>
 <button id="pause">Pause</button></header>
@@ -110,6 +111,6 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
 
 fresh();
 try{const d=JSON.parse(localStorage.getItem(KEY));if(d){s=d;piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();$('play').textContent='Resume'}}catch(e){}
-options();check(0);onresize=size;size();requestAnimationFrame(frame);
+options();check(0);onresize=size;size();if(window.ResizeObserver)new ResizeObserver(size).observe($('wrap'));requestAnimationFrame(frame);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
