@@ -11,14 +11,20 @@ header{display:flex;justify-content:space-between;align-items:center;gap:10px;pa
 button{font:inherit;border:0;border-radius:12px;padding:10px 16px;background:#ffd166;color:#1d2b53}
 #wrap{flex:1;min-height:0;display:flex;justify-content:center;align-items:center}
 #over{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;justify-content:center;align-items:center;background:#1d2b53e6;text-align:center;padding:20px}
-#over[hidden]{display:none}
+#over[hidden],#troph[hidden],#banner[hidden]{display:none}
+#over,#troph{overflow-y:auto;touch-action:pan-y;justify-content:safe center}
+#troph{position:fixed;inset:0;z-index:2;background:#1d2b53;padding:calc(env(safe-area-inset-top) + 14px) 20px calc(env(safe-area-inset-bottom) + 20px)}
+#troph li{margin:6px 0}
+#banner{position:fixed;z-index:3;top:calc(env(safe-area-inset-top) + 8px);left:20px;right:20px;background:#06d6a0;color:#14203f;border-radius:12px;padding:12px;text-align:center;pointer-events:none}
 </style></head><body>
 <header><div>Score <span id="score">0</span><br><small>Best <span id="best">0</span></small></div>
 <button id="hold" style="padding:4px 8px;background:#3a4d85;color:#fff">Hold <canvas id="held" width="88" height="88" style="width:36px;height:36px;vertical-align:middle"></canvas></button>
 <div>Next <canvas id="next" width="88" height="88" style="width:44px;height:44px;vertical-align:middle"></canvas></div>
 <button id="pause">Pause</button></header>
 <div id="wrap"><canvas id="c"></canvas></div>
-<div id="over"><h1 id="title">Drop 1024</h1><div id="msg">Tap a column to drop. Drag to steer while it falls.</div><button id="play">Play</button><button id="new">New game</button></div>
+<div id="over"><h1 id="title">Drop 1024</h1><div id="msg">Tap a column to drop. Drag to steer while it falls.</div><button id="play">Play</button><button id="new">New game</button><button id="opt"></button><button id="show">Trophies</button></div>
+<div id="troph" hidden><button id="close">Back</button><h2>Top 10</h2><ol id="top"></ol><h2>Achievements</h2><ul id="ach"></ul></div>
+<div id="banner" hidden></div>
 <script>
 const W=5,H=7,MID=2,KEY='drop1024-5x7';
 const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d');
@@ -27,6 +33,20 @@ let s,piece,busy=false,paused=true,dead=false,cell=40,last=0,best=0,run=0;
 try{best=+localStorage.getItem(KEY+'best')||0}catch(e){}
 
 // New numbers only come from values already made on the board; small ones are likelier
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(KEY+k))??d}catch(e){return d}},store=(k,v)=>{try{localStorage.setItem(KEY+k,JSON.stringify(v))}catch(e){}};
+let top10=load('top',[]),got=load('ach',{}),holdOn=load('holdOn',true),toasts=[];
+const clean=v=>()=>{const t=s.g.flat().filter(Boolean);return t.length===1&&t[0].v===v};
+const ACH=[['r1024','Reach 1024',()=>s.max>=1024],['r2048','Reach 2048',()=>s.max>=2048],['r16384','Reach 16,384',()=>s.max>=16384],
+['c1024','Clean 1024',clean(1024)],['c2048','Clean 2048',clean(2048)],['c4096','Clean 4096',clean(4096)],
+['ch4','Quadruple chain',n=>n>=4],['ch5','5 chain',n=>n>=5],['ch10','10 chain',n=>n>=10]];
+function banner(){const b=$('banner');if(!b.hidden||!toasts.length)return;b.textContent='Achievement: '+toasts.shift();b.hidden=false;setTimeout(()=>{b.hidden=true;banner()},2200)}
+function check(chain){for(const[id,name,test]of ACH)if(!got[id]&&test(chain)){got[id]=new Date().toLocaleDateString();toasts.push(name)}store('ach',got);banner()}
+function record(){if(!s.score)return;top10.push({score:s.score,max:s.max,hold:!!s.hold,date:new Date().toLocaleDateString()});top10.sort((a,b)=>b.score-a.score);top10=top10.slice(0,10);store('top',top10)}
+function options(){$('opt').textContent='Hold feature: '+(holdOn?'On':'Off');$('hold').style.display=holdOn?'':'none'}
+$('opt').onclick=()=>{holdOn=!holdOn;store('holdOn',holdOn);options();size()};
+$('show').onclick=()=>{$('top').innerHTML=top10.map(e=>`<li><b>${e.score}</b> · box ${e.max} · ${e.hold?'Hold used':'No hold'} · ${e.date}</li>`).join('')||'Finish a game to set a score.';
+ $('ach').innerHTML=ACH.map(([id,name])=>`<li style="opacity:${got[id]?1:.5}">${got[id]?'🏆':'🔒'} ${name} ${got[id]||''}</li>`).join('');$('troph').hidden=false};
+$('close').onclick=()=>$('troph').hidden=true;
 function pick(){let t=0,w=[];for(let v=2,p=1;v<=s.max;v*=2,p*=.6){w.push([v,p]);t+=p}let r=Math.random()*t;for(const[v,p]of w)if((r-=p)<=0)return v;return 2}
 function fresh(){run++;busy=false;ghosts=[];floats=[];s={g:Array.from({length:H},()=>Array(W).fill(null)),score:0,max:2,next:2,cur:2,col:MID,drops:0};dead=false;spawn(true)}
 function save(){try{if(dead)localStorage.removeItem(KEY);else if(!busy)localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'best',best)}catch(e){}}
@@ -41,7 +61,7 @@ function steer(to){if(!piece||paused||busy)return;to=Math.max(0,Math.min(W-1,to)
 // A tap moves the box and drops it. A full column only accepts a matching box.
 function drop(to){if(!piece||paused||busy||to<0||to>=W)return;steer(to);const full=landing(to)<0&&s.g[0][to].v!==piece.v;if(piece.c===to&&!full)piece.fast=true}
 
-function hold(){if(!piece||paused||busy||s.held||piece.fast)return;const v=s.cur;if(s.hold)s.cur=s.hold;else{s.cur=s.next;s.next=pick()}s.hold=v;s.held=true;piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();save()}
+function hold(){if(!holdOn||!piece||paused||busy||s.held||piece.fast)return;const v=s.cur;if(s.hold)s.cur=s.hold;else{s.cur=s.next;s.next=pick()}s.hold=v;s.held=true;piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();save()}
 $('hold').onclick=hold;
 let ghosts=[],floats=[];
 const wait=()=>new Promise(r=>setTimeout(r,170));
@@ -54,17 +74,17 @@ function find(first){const all=[];for(let r=H-1;r>=0;r--)for(let col=0;col<W;col
 function merge(t,m,r,col){for(const[a,b]of m){ghosts.push({v:s.g[a][b].v,r:a,c:b,tr:r,tc:col,p:0});s.g[a][b]=null}
  t.v*=2**m.length;t.pop=1;s.score+=t.v;s.max=Math.max(s.max,t.v);floats.push({text:'+'+t.v,r,c:col,p:0})}
 
-async function land(){const id=run,p=piece;piece=null;busy=true;let r=landing(p.c),t;
- if(r<0){t=s.g[0][p.c];if(t.v!==p.v)return end();t.v*=2;merge(t,[],0,p.c)}
+async function land(){const id=run,p=piece;piece=null;busy=true;let r=landing(p.c),t,chain=0;
+ if(r<0){t=s.g[0][p.c];if(t.v!==p.v)return end();t.v*=2;merge(t,[],0,p.c);chain++}
  else t=s.g[r][p.c]={v:p.v,off:0};
- let f;while((f=find(t))){await wait();if(id!==run)return;merge(s.g[f.r][f.col],f.m,f.r,f.col);hud();await wait();if(id!==run)return;gravity()}
- await wait();if(id!==run)return;s.drops++;busy=false;spawn()}
-function end(){dead=true;busy=false;hud();save();show('Game over',`You scored ${s.score}.`)}
+ let f;while((f=find(t))){chain++;await wait();if(id!==run)return;merge(s.g[f.r][f.col],f.m,f.r,f.col);hud();await wait();if(id!==run)return;gravity()}
+ await wait();if(id!==run)return;check(chain);s.drops++;busy=false;spawn()}
+function end(){record();dead=true;busy=false;hud();save();show('Game over',`You scored ${s.score}.`)}
 
 function show(title,msg){paused=true;$('title').textContent=title;$('msg').textContent=msg;$('play').hidden=dead;$('play').textContent='Resume';$('over').hidden=false}
 $('play').onclick=()=>{paused=false;$('over').hidden=true};
 let sure=false;
-$('new').onclick=()=>{if(!dead&&s.drops&&!sure){sure=true;$('new').textContent='Tap again to erase this game';return}sure=false;$('new').textContent='New game';fresh();$('play').onclick()};
+$('new').onclick=()=>{if(!dead&&s.drops&&!sure){sure=true;$('new').textContent='Tap again to erase this game';return}sure=false;$('new').textContent='New game';if(!dead&&s.drops)record();fresh();$('play').onclick()};
 $('pause').onclick=()=>{if(!dead)show('Paused','Your game is saved.')};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)show('Paused','Your game is saved.')});
 
@@ -90,6 +110,6 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
 
 fresh();
 try{const d=JSON.parse(localStorage.getItem(KEY));if(d){s=d;piece={v:s.cur,c:MID,y:-1,fast:false,hover:0};hud();$('play').textContent='Resume'}}catch(e){}
-onresize=size;size();requestAnimationFrame(frame);
+options();check(0);onresize=size;size();requestAnimationFrame(frame);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
